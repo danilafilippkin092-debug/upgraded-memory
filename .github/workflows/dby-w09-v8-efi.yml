@@ -23,12 +23,26 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bison flex libssl-dev libgnutls28-dev swig python3-dev python3-setuptools python3-pyelftools device-tree-compiler build-essential bc
-      - name: Build unchanged baseline with its own archive verification
+      - name: Build baseline with strict normalized configuration verification
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p ci-v8
           curl --fail --location --retry 3 https://github.com/u-boot/u-boot/archive/refs/tags/v2026.10.tar.gz -o upstream.tar.gz
+          # The donor recorded GCC 15.2; this runner uses GCC 13.3.
+          # Ignore only the generated compiler comment, never Kconfig changes.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("donor/build.sh")
+          s = p.read_text()
+          old = 'cmp -- "$recipe/config/dby-w09.config" "$build_dir/base.config"'
+          assert s.count(old) == 1
+          new = '''sed '/^# Compiler: /d' "$recipe/config/dby-w09.config" > "$build_dir/expected.normalized"
+          sed '/^# Compiler: /d' "$build_dir/base.config" > "$build_dir/actual.normalized"
+          diff -u "$build_dir/expected.normalized" "$build_dir/actual.normalized"'''
+          p.write_text(s.replace(old, new))
+          PY
+          aarch64-linux-gnu-gcc --version | tee ci-v8/toolchain.log
           JOBS=4 sh donor/build.sh upstream.tar.gz "$PWD/uboot-src" "$PWD/uboot-base" 2>&1 | tee ci-v8/baseline.log
           test -s uboot-base/u-boot.bin
           sha256sum uboot-base/u-boot.bin > ci-v8/baseline.sha256
