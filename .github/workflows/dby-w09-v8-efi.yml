@@ -1,0 +1,67 @@
+name: DBY-W09 v8 U-Boot EFI experiment (COMPILE ONLY)
+on:
+  push:
+    branches: [dby-w09-v8-efi-compile]
+    paths: ['.github/workflows/dby-w09-v8-efi.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout this research branch
+        uses: actions/checkout@v4
+      - name: Checkout pinned DBY-W09 U-Boot port
+        uses: actions/checkout@v4
+        with:
+          repository: youzjuzi/dby-w09-uboot
+          ref: 61eb9fb3991b46c1ca9e4c1ea4c8a35d3945fa66
+          path: donor
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bison flex libssl-dev libgnutls28-dev swig python3-dev python3-setuptools python3-pyelftools device-tree-compiler build-essential bc
+      - name: Build unchanged baseline with its own archive verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ci-v8
+          curl --fail --location --retry 3 https://github.com/u-boot/u-boot/archive/refs/tags/v2026.10.tar.gz -o upstream.tar.gz
+          JOBS=4 sh donor/build.sh upstream.tar.gz "$PWD/uboot-src" "$PWD/uboot-base" 2>&1 | tee ci-v8/baseline.log
+          test -s uboot-base/u-boot.bin
+          sha256sum uboot-base/u-boot.bin > ci-v8/baseline.sha256
+      - name: Configure experimental EFI variant (no image packing)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p uboot-efi
+          cp uboot-base/.config uboot-efi/.config
+          uboot-src/scripts/config --file uboot-efi/.config --enable EFI_LOADER --enable CMD_BOOTEFI --disable EFI_VARIABLE_FILE_STORE --disable EFI_MM_COMM_TEE --disable EFI_RUNTIME_UPDATE_CAPSULE
+          make -C uboot-src O="$PWD/uboot-efi" CROSS_COMPILE=aarch64-linux-gnu- olddefconfig 2>&1 | tee ci-v8/configure.log
+          cp uboot-efi/.config ci-v8/efi.config
+          diff -u uboot-base/.config uboot-efi/.config > ci-v8/config.diff || test "$?" = 1
+          grep -qx 'CONFIG_EFI_LOADER=y' uboot-efi/.config
+          grep -qx 'CONFIG_CMD_BOOTEFI=y' uboot-efi/.config
+          if grep -Eq '^CONFIG_(EFI_VARIABLE_FILE_STORE|EFI_MM_COMM_TEE|EFI_RUNTIME_UPDATE_CAPSULE)=y$' uboot-efi/.config; then echo "Unexpected persistence/capsule config"; exit 1; fi
+      - name: Compile EFI candidate, no device access
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SOURCE_DATE_EPOCH=1791417600 KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=offline
+          make -C uboot-src O="$PWD/uboot-efi" CROSS_COMPILE=aarch64-linux-gnu- -j4 2>&1 | tee ci-v8/efi-build.log
+          test -s uboot-efi/u-boot.bin
+          aarch64-linux-gnu-readelf -h uboot-efi/u-boot > ci-v8/elf-header.txt
+          grep -q AArch64 ci-v8/elf-header.txt
+          aarch64-linux-gnu-nm uboot-efi/u-boot > ci-v8/symbols.txt
+          grep -q 'efi_init_obj_list' ci-v8/symbols.txt
+          sha256sum uboot-efi/u-boot.bin > ci-v8/efi.sha256
+          printf '%s\n' 'Compile only. No Recovery image produced. No hardware tests. No proof of storage safety or Windows compatibility.' > ci-v8/STATUS.txt
+      - name: Retain diagnostics only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DBY-W09-v8-EFI-compile-diagnostics
+          path: ci-v8/
+          if-no-files-found: warn
