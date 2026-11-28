@@ -1,15 +1,15 @@
-name: DBY-W09 v8.3 EFI diagnostics (COMPILE ONLY)
+name: DBY-W09 v8.4 EFI Shell (COMPILE ONLY)
 on:
   push:
-    branches: [dby-w09-v8-3-efi-diagnostics]
-    paths: ['.github/workflows/dby-w09-v8-efi.yml', 'tools/stage_v83_diagnostics.py']
+    branches: [dby-w09-v8-4-shell]
+    paths: ['.github/workflows/dby-w09-v8-efi.yml', 'tools/stage_v83_diagnostics.py', 'tools/stage_v84_shell.py', 'tools/test_v84_qemu_shell.py']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   compile:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout this research branch
         uses: actions/checkout@v4
@@ -22,7 +22,30 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bison flex libssl-dev libgnutls28-dev swig python3-dev python3-setuptools python3-pyelftools device-tree-compiler build-essential bc
+          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bison flex libssl-dev libgnutls28-dev swig python3-dev python3-setuptools python3-pyelftools device-tree-compiler build-essential bc uuid-dev nasm acpica-tools python3-venv qemu-system-arm mtools dosfstools python3-pexpect
+      - name: Checkout pinned EDK2
+        uses: actions/checkout@v4
+        with:
+          repository: tianocore/edk2
+          ref: edk2-stable202508
+          path: edk2
+          submodules: recursive
+      - name: Compile standalone AArch64 UEFI Shell
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p ci-v8
+          cd edk2
+          export WORKSPACE="$PWD"
+          export PACKAGES_PATH="$WORKSPACE"
+          export GCC5_AARCH64_PREFIX=/usr/bin/aarch64-linux-gnu-
+          make -C BaseTools -j4 2>&1 | tee ../ci-v8/edk2-basetools.log
+          source edksetup.sh BaseTools
+          build -a AARCH64 -t GCC5 -b RELEASE -p ShellPkg/ShellPkg.dsc -n 4 2>&1 | tee ../ci-v8/shell-build.log
+          SHELL_EFI=$(find Build/Shell -path '*/AARCH64/Shell.efi' -print -quit)
+          test -n "$SHELL_EFI"
+          cp "$SHELL_EFI" ../ci-v8/Shell-AARCH64.efi
+          (cd ../ci-v8 && sha256sum Shell-AARCH64.efi > shell.sha256)
       - name: Build baseline with strict normalized configuration verification
         shell: bash
         run: |
@@ -51,6 +74,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/stage_v83_diagnostics.py uboot-src | tee ci-v8/stage.log
+          python3 tools/stage_v84_shell.py uboot-src ci-v8/Shell-AARCH64.efi | tee -a ci-v8/stage.log
           mkdir -p uboot-efi
           cp uboot-base/.config uboot-efi/.config
           uboot-src/scripts/config --file uboot-efi/.config --enable EFI_LOADER --enable CMD_BOOTEFI --enable EFI_BINARY_EXEC --enable CMD_BOOTEFI_BINARY --enable BOOTEFI_HELLO_COMPILE --enable CMD_BOOTEFI_HELLO --enable EFI_VARIABLE_NO_STORE --disable EFI_VARIABLE_FILE_STORE --disable EFI_VARIABLE_SF_STORE --disable EFI_MM_COMM_TEE --disable EFI_RUNTIME_UPDATE_CAPSULE --disable EFI_CAPSULE_ON_DISK
@@ -74,14 +98,34 @@ jobs:
           aarch64-linux-gnu-nm uboot-efi/u-boot > ci-v8/symbols.txt
           grep -q 'efi_init_obj_list' ci-v8/symbols.txt
           grep -q '__efi_helloworld_begin' ci-v8/symbols.txt
+          grep -q 'dby_shell_begin' ci-v8/symbols.txt
+          grep -q 'dby_shell_end' ci-v8/symbols.txt
+          grep -aFq 'Launch UEFI Shell' uboot-efi/u-boot.bin
           grep -aFq 'EFI Hardware Diagnostics' uboot-efi/u-boot.bin
-          cp uboot-efi/u-boot.bin ci-v8/DBY-W09-v83-COMPILE-ONLY-NOT-FLASHABLE.bin
+          cp uboot-efi/u-boot.bin ci-v8/DBY-W09-v84-COMPILE-ONLY-NOT-FLASHABLE.bin
           sha256sum uboot-efi/u-boot.bin > ci-v8/efi.sha256
           printf '%s\n' 'Compile only. No Recovery image produced. No hardware tests. No proof of storage safety or Windows compatibility.' > ci-v8/STATUS.txt
+      - name: Compile reference QEMU ARM64 U-Boot (not DBY hardware)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir qemu-src
+          tar -xzf upstream.tar.gz --strip-components=1 -C qemu-src
+          make -C qemu-src O="$PWD/qemu-out" CROSS_COMPILE=aarch64-linux-gnu- qemu_arm64_defconfig
+          make -C qemu-src O="$PWD/qemu-out" CROSS_COMPILE=aarch64-linux-gnu- -j4 2>&1 | tee ci-v8/qemu-build.log
+          test -s qemu-out/u-boot.bin
+      - name: Execute the compiled shell in isolated QEMU
+        shell: bash
+        run: |
+          set -euo pipefail
+          truncate -s 64M shell-test.img
+          mkfs.vfat -F 32 shell-test.img
+          mcopy -i shell-test.img ci-v8/Shell-AARCH64.efi ::Shell.efi
+          /usr/bin/python3 -u tools/test_v84_qemu_shell.py 2>&1 | tee ci-v8/qemu-shell.log
       - name: Retain diagnostics only
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: DBY-W09-v83-COMPILE-ONLY-diagnostics
+          name: DBY-W09-v84-COMPILE-ONLY-diagnostics
           path: ci-v8/
           if-no-files-found: warn
