@@ -1,0 +1,36 @@
+name: DBY-W09 v8.6 ACPI offline research
+on:
+  push:
+    branches: [dby-w09-v8-6-acpi]
+    paths: ['tools/build_v86_acpi.py', '.github/workflows/dby-w09-v86-acpi.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tables:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ACPICA
+        run: sudo apt-get update && sudo apt-get install -y acpica-tools
+      - name: Generate and check candidate tables
+        run: |
+          set -eu
+          python3 tools/build_v86_acpi.py --out acpi-research
+          cd acpi-research
+          iasl -tc DSDT.dsl
+          iasl -d APIC.aml
+          iasl -d GTDT.aml
+          python3 - <<'PY'
+          import pathlib,struct
+          for name in ('APIC.aml','GTDT.aml','DSDT.aml'):
+              data=pathlib.Path(name).read_bytes()
+              assert len(data)==struct.unpack_from('<I',data,4)[0]
+              assert sum(data)%256==0
+              print(name, len(data), 'checksum OK')
+          PY
+          sha256sum *.aml > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DBY-W09-v86-ACPI-OFFLINE-NOT-FLASHABLE
+          path: acpi-research/
