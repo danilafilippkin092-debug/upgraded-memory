@@ -42,8 +42,9 @@ jobs:
           make -C BaseTools -j4 2>&1 | tee ../ci-v8/edk2-basetools.log
           source edksetup.sh BaseTools
           build -a AARCH64 -t GCC5 -b RELEASE -p ShellPkg/ShellPkg.dsc -n 4 2>&1 | tee ../ci-v8/shell-build.log
-          SHELL_EFI=$(find Build/Shell -path '*/AARCH64/Shell.efi' -print -quit)
-          test -n "$SHELL_EFI"
+          # ShellPkg builds two variants; select the full ACPI-view-enabled one explicitly.
+          SHELL_EFI=Build/Shell/RELEASE_GCC5/AARCH64/Shell_EA4BB293-2D7F-4456-A681-1F22F42CD0BC.efi
+          test -s "$SHELL_EFI"
           cp "$SHELL_EFI" ../ci-v8/Shell-AARCH64.efi
           (cd ../ci-v8 && sha256sum Shell-AARCH64.efi > shell.sha256)
       - name: Build baseline with strict normalized configuration verification
