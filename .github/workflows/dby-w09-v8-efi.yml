@@ -30,15 +30,15 @@ jobs:
           mkdir -p ci-v8
           curl --fail --location --retry 3 https://github.com/u-boot/u-boot/archive/refs/tags/v2026.10.tar.gz -o upstream.tar.gz
           # The donor recorded GCC 15.2; this runner uses GCC 13.3.
-          # Ignore only the generated compiler comment, never Kconfig changes.
+          # Normalize generated compiler identity only; all feature settings must match.
           python3 - <<'PY'
           from pathlib import Path
           p = Path("donor/build.sh")
           s = p.read_text()
           old = 'cmp -- "$recipe/config/dby-w09.config" "$build_dir/base.config"'
           assert s.count(old) == 1
-          new = '''sed '/^# Compiler: /d' "$recipe/config/dby-w09.config" > "$build_dir/expected.normalized"
-          sed '/^# Compiler: /d' "$build_dir/base.config" > "$build_dir/actual.normalized"
+          new = '''sed -e '/^# Compiler: /d' -e '/^CONFIG_GCC_VERSION=[0-9][0-9]*$/d' "$recipe/config/dby-w09.config" > "$build_dir/expected.normalized"
+          sed -e '/^# Compiler: /d' -e '/^CONFIG_GCC_VERSION=[0-9][0-9]*$/d' "$build_dir/base.config" > "$build_dir/actual.normalized"
           diff -u "$build_dir/expected.normalized" "$build_dir/actual.normalized"'''
           p.write_text(s.replace(old, new))
           PY
