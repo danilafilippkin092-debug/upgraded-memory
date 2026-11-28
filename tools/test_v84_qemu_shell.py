@@ -24,8 +24,11 @@ try:
     p.sendline("bootefi $loadaddr")
     p.expect(r"UEFI Interactive Shell")
     p.expect(r"Shell>")
-    p.sendline("echo DBY_V84_SHELL_OK")
-    p.expect(r"\r?\nDBY_V84_SHELL_OK\r?\n")
+    # UEFI Simple Text Input expects CR for Enter, unlike a Unix line feed.
+    p.send("echo DBY_V84_SHELL_OK\r")
+    # EDK2 emits ANSI cursor and color escapes around output.
+    ansi = r"(?:\x1b\[[0-?]*[ -/]*[@-~])*"
+    p.expect(r"[\r\n]+" + ansi + r"DBY_V84_SHELL_OK" + ansi + r"[\r\n]+")
     p.expect(r"Shell>")
     print("\nPASS: compiled Shell executed a command under reference U-Boot/QEMU.")
 finally:
