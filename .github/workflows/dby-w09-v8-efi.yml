@@ -1,8 +1,8 @@
-name: DBY-W09 v8 U-Boot EFI experiment (COMPILE ONLY)
+name: DBY-W09 v8.3 EFI diagnostics (COMPILE ONLY)
 on:
   push:
-    branches: [dby-w09-v8-efi-compile]
-    paths: ['.github/workflows/dby-w09-v8-efi.yml']
+    branches: [dby-w09-v8-3-efi-diagnostics]
+    paths: ['.github/workflows/dby-w09-v8-efi.yml', 'tools/stage_v83_diagnostics.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,15 +50,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 tools/stage_v83_diagnostics.py uboot-src | tee ci-v8/stage.log
           mkdir -p uboot-efi
           cp uboot-base/.config uboot-efi/.config
-          uboot-src/scripts/config --file uboot-efi/.config --enable EFI_LOADER --enable CMD_BOOTEFI --disable EFI_VARIABLE_FILE_STORE --disable EFI_MM_COMM_TEE --disable EFI_RUNTIME_UPDATE_CAPSULE
+          uboot-src/scripts/config --file uboot-efi/.config --enable EFI_LOADER --enable CMD_BOOTEFI --enable EFI_BINARY_EXEC --enable CMD_BOOTEFI_BINARY --enable BOOTEFI_HELLO_COMPILE --enable CMD_BOOTEFI_HELLO --enable EFI_VARIABLE_NO_STORE --disable EFI_VARIABLE_FILE_STORE --disable EFI_VARIABLE_SF_STORE --disable EFI_MM_COMM_TEE --disable EFI_RUNTIME_UPDATE_CAPSULE --disable EFI_CAPSULE_ON_DISK
           make -C uboot-src O="$PWD/uboot-efi" CROSS_COMPILE=aarch64-linux-gnu- olddefconfig 2>&1 | tee ci-v8/configure.log
           cp uboot-efi/.config ci-v8/efi.config
           diff -u uboot-base/.config uboot-efi/.config > ci-v8/config.diff || test "$?" = 1
           grep -qx 'CONFIG_EFI_LOADER=y' uboot-efi/.config
           grep -qx 'CONFIG_CMD_BOOTEFI=y' uboot-efi/.config
-          if grep -Eq '^CONFIG_(EFI_VARIABLE_FILE_STORE|EFI_MM_COMM_TEE|EFI_RUNTIME_UPDATE_CAPSULE)=y$' uboot-efi/.config; then echo "Unexpected persistence/capsule config"; exit 1; fi
+          grep -qx 'CONFIG_CMD_BOOTEFI_HELLO=y' uboot-efi/.config
+          grep -qx 'CONFIG_EFI_VARIABLE_NO_STORE=y' uboot-efi/.config
+          if grep -Eq '^CONFIG_(EFI_VARIABLE_FILE_STORE|EFI_VARIABLE_SF_STORE|EFI_MM_COMM_TEE|EFI_RUNTIME_UPDATE_CAPSULE|EFI_CAPSULE_ON_DISK)=y$' uboot-efi/.config; then echo "Unexpected persistence/capsule config"; exit 1; fi
       - name: Compile EFI candidate, no device access
         shell: bash
         run: |
@@ -70,12 +73,15 @@ jobs:
           grep -q AArch64 ci-v8/elf-header.txt
           aarch64-linux-gnu-nm uboot-efi/u-boot > ci-v8/symbols.txt
           grep -q 'efi_init_obj_list' ci-v8/symbols.txt
+          grep -q '__efi_helloworld_begin' ci-v8/symbols.txt
+          grep -aFq 'EFI Hardware Diagnostics' uboot-efi/u-boot.bin
+          cp uboot-efi/u-boot.bin ci-v8/DBY-W09-v83-COMPILE-ONLY-NOT-FLASHABLE.bin
           sha256sum uboot-efi/u-boot.bin > ci-v8/efi.sha256
           printf '%s\n' 'Compile only. No Recovery image produced. No hardware tests. No proof of storage safety or Windows compatibility.' > ci-v8/STATUS.txt
       - name: Retain diagnostics only
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: DBY-W09-v8-EFI-compile-diagnostics
+          name: DBY-W09-v83-COMPILE-ONLY-diagnostics
           path: ci-v8/
           if-no-files-found: warn
