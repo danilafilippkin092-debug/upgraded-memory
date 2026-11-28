@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Test compiled ARM64 Shell on an emulated reference machine, never a device."""
+import sys
+import pexpect
+
+args = [
+    "-machine", "virt", "-cpu", "cortex-a57", "-m", "1024",
+    "-nographic", "-monitor", "none", "-bios", "qemu-out/u-boot.bin",
+    "-drive", "if=none,id=shell,file=shell-test.img,format=raw,snapshot=on",
+    "-device", "virtio-blk-pci,drive=shell",
+]
+p = pexpect.spawn("qemu-system-aarch64", args, encoding="utf-8",
+                  codec_errors="replace", timeout=90)
+p.logfile_read = sys.stdout
+try:
+    if p.expect(["Hit any key to stop autoboot", r"=> "]) == 0:
+        p.send(" ")
+        p.expect(r"=> ")
+    p.sendline("virtio scan")
+    p.expect(r"=> ")
+    p.sendline("fatload virtio 0:0 $loadaddr Shell.efi")
+    p.expect(r"[0-9]+ bytes read")
+    p.expect(r"=> ")
+    p.sendline("bootefi $loadaddr")
+    p.expect(r"UEFI Interactive Shell")
+    p.expect(r"Shell>")
+    p.sendline("echo DBY_V84_SHELL_OK")
+    p.expect(r"\r?\nDBY_V84_SHELL_OK\r?\n")
+    p.expect(r"Shell>")
+    print("\nPASS: compiled Shell executed a command under reference U-Boot/QEMU.")
+finally:
+    p.close(force=True)
