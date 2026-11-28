@@ -1,0 +1,24 @@
+name: DBY-W09 v8.8 IORT offline research
+on:
+  push:
+    branches: [dby-w09-v8-8-iort]
+    paths: ['tools/build_v88_iort.py', '.github/workflows/dby-w09-v88-iort.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  iort:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y acpica-tools
+      - name: Generate and check IORT structure
+        run: |
+          python3 tools/build_v88_iort.py --out iort-research
+          cd iort-research
+          iasl -d IORT-research.aml
+          sha256sum IORT-research.aml > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DBY-W09-v88-IORT-OFFLINE-NOT-FLASHABLE
+          path: iort-research/
