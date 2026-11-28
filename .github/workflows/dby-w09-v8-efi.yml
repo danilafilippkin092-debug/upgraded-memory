@@ -1,8 +1,8 @@
-name: DBY-W09 v8.5 Windows SD loader (COMPILE ONLY)
+name: DBY-W09 v8.7 ACPI integration (COMPILE ONLY)
 on:
   push:
-    branches: [dby-w09-v8-5-windows-boot]
-    paths: ['.github/workflows/dby-w09-v8-efi.yml', 'tools/stage_v83_diagnostics.py', 'tools/stage_v84_shell.py', 'tools/test_v84_qemu_shell.py', 'tools/stage_v85_windows.py']
+    branches: [dby-w09-v8-7-acpi-integration]
+    paths: ['.github/workflows/dby-w09-v8-efi.yml', 'tools/stage_v83_diagnostics.py', 'tools/stage_v84_shell.py', 'tools/test_v84_qemu_shell.py', 'tools/stage_v85_windows.py', 'tools/build_v86_acpi.py', 'tools/stage_v87_acpi.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -77,6 +77,10 @@ jobs:
           python3 tools/stage_v83_diagnostics.py uboot-src | tee ci-v8/stage.log
           python3 tools/stage_v84_shell.py uboot-src ci-v8/Shell-AARCH64.efi | tee -a ci-v8/stage.log
           python3 tools/stage_v85_windows.py uboot-src | tee -a ci-v8/stage.log
+          python3 tools/build_v86_acpi.py --out ci-v8/acpi
+          (cd ci-v8/acpi && iasl -tc DSDT.dsl)
+          python3 tools/stage_v87_acpi.py uboot-src ci-v8/acpi | tee -a ci-v8/stage.log
+          (cd ci-v8/acpi && iasl -d FADT-80000000.aml && iasl -d XSDT-80000000.aml)
           mkdir -p uboot-efi
           cp uboot-base/.config uboot-efi/.config
           uboot-src/scripts/config --file uboot-efi/.config --enable EFI_LOADER --enable CMD_BOOTEFI --enable EFI_BINARY_EXEC --enable CMD_BOOTEFI_BINARY --enable BOOTEFI_HELLO_COMPILE --enable CMD_BOOTEFI_HELLO --enable EFI_VARIABLE_NO_STORE --disable EFI_VARIABLE_FILE_STORE --disable EFI_VARIABLE_SF_STORE --disable EFI_MM_COMM_TEE --disable EFI_RUNTIME_UPDATE_CAPSULE --disable EFI_CAPSULE_ON_DISK
@@ -108,7 +112,9 @@ jobs:
           grep -aFq '/EFI/BOOT/BOOTAA64.EFI' uboot-efi/u-boot.bin
           grep -qx '# CONFIG_MMC_WRITE is not set' uboot-efi/.config
           grep -qx '# CONFIG_FAT_WRITE is not set' uboot-efi/.config
-          cp uboot-efi/u-boot.bin ci-v8/DBY-W09-v85-COMPILE-ONLY-NOT-FLASHABLE.bin
+          grep -q 'dby_acpi_research' ci-v8/symbols.txt
+          grep -aFq 'ACPI Research Diagnostics' uboot-efi/u-boot.bin
+          cp uboot-efi/u-boot.bin ci-v8/DBY-W09-v87-COMPILE-ONLY-NOT-FLASHABLE.bin
           sha256sum uboot-efi/u-boot.bin > ci-v8/efi.sha256
           printf '%s\n' 'Compile only. No Recovery image produced. No hardware tests. No proof of storage safety or Windows compatibility.' > ci-v8/STATUS.txt
       - name: Compile reference QEMU ARM64 U-Boot (not DBY hardware)
@@ -132,6 +138,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: DBY-W09-v85-COMPILE-ONLY-diagnostics
+          name: DBY-W09-v87-COMPILE-ONLY-diagnostics
           path: ci-v8/
           if-no-files-found: warn
