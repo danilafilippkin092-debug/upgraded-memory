@@ -63,7 +63,7 @@ static int do_dbyboot(struct cmd_tbl *cmdtp, int flag, int argc, char *const arg
      * First/default is the normal OS. No legacy diagnostic action exists. */
     for (i=0; i<99; i++) {
         snprintf(key, sizeof(key), "bootmenu_%d", i);
-        if (env_set(key, NULL)) return_to_system();
+        if (env_get(key) && env_set(key, NULL)) return_to_system();
     }
     ret = env_set("bootmenu_0", "Return to HarmonyOS=dbyselect reboot");
     ret |= env_set("bootmenu_1", "Windows from microSD=dbyselect windows");
