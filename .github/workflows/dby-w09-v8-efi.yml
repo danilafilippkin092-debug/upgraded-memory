@@ -1,8 +1,8 @@
-name: DBY-W09 v8.9 Windows SD trace (COMPILE ONLY)
+name: DBY-W09 isolated Windows SD handoff (COMPILE ONLY)
 on:
   push:
-    branches: [dby-w09-v8-9-windows-debug]
-    paths: ['.github/workflows/dby-w09-v8-efi.yml', 'tools/stage_v83_diagnostics.py', 'tools/stage_v84_shell.py', 'tools/test_v84_qemu_shell.py', 'tools/stage_v85_windows.py', 'tools/build_v86_acpi.py', 'tools/stage_v87_acpi.py', 'tools/stage_v89_windows_debug.py', 'tools/build_v88_iort.py']
+    branches: [dby-w09-windows-isolated]
+    paths: ['.github/workflows/dby-w09-v8-efi.yml', 'tools/stage_v83_diagnostics.py', 'tools/stage_v84_shell.py', 'tools/test_v84_qemu_shell.py', 'tools/stage_v85_windows.py', 'tools/build_v86_acpi.py', 'tools/stage_v87_acpi.py', 'tools/stage_v89_windows_debug.py', 'tools/build_v88_iort.py', 'tools/stage_windows_isolated.py', 'tools/test_windows_isolated.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -84,6 +84,8 @@ jobs:
           python3 tools/stage_v89_windows_debug.py uboot-src | tee -a ci-v8/stage.log
           python3 tools/build_v88_iort.py --out ci-v8/iort-offline
           (cd ci-v8/iort-offline && iasl -d IORT-research.aml)
+          python3 tools/stage_windows_isolated.py uboot-src | tee -a ci-v8/stage.log
+          python3 tools/test_windows_isolated.py uboot-src | tee ci-v8/dispatcher-test.log
           mkdir -p uboot-efi
           cp uboot-base/.config uboot-efi/.config
           uboot-src/scripts/config --file uboot-efi/.config --enable EFI_LOADER --enable CMD_BOOTEFI --enable EFI_BINARY_EXEC --enable CMD_BOOTEFI_BINARY --enable BOOTEFI_HELLO_COMPILE --enable CMD_BOOTEFI_HELLO --enable EFI_VARIABLE_NO_STORE --disable EFI_VARIABLE_FILE_STORE --disable EFI_VARIABLE_SF_STORE --disable EFI_MM_COMM_TEE --disable EFI_RUNTIME_UPDATE_CAPSULE --disable EFI_CAPSULE_ON_DISK
@@ -107,21 +109,15 @@ jobs:
           aarch64-linux-gnu-nm uboot-efi/u-boot > ci-v8/symbols.txt
           grep -q 'efi_init_obj_list' ci-v8/symbols.txt
           grep -q '__efi_helloworld_begin' ci-v8/symbols.txt
-          grep -q 'dby_shell_begin' ci-v8/symbols.txt
-          grep -q 'dby_shell_end' ci-v8/symbols.txt
-          grep -aFq 'Launch UEFI Shell' uboot-efi/u-boot.bin
-          grep -aFq 'EFI Hardware Diagnostics' uboot-efi/u-boot.bin
-          grep -aFq 'Boot Windows ARM64 from SD' uboot-efi/u-boot.bin
+          grep -aFq 'Windows from microSD' uboot-efi/u-boot.bin
           grep -aFq '/EFI/BOOT/BOOTAA64.EFI' uboot-efi/u-boot.bin
           grep -qx '# CONFIG_MMC_WRITE is not set' uboot-efi/.config
           grep -qx '# CONFIG_FAT_WRITE is not set' uboot-efi/.config
-          grep -q 'dby_acpi_research' ci-v8/symbols.txt
-          grep -aFq 'ACPI Research Diagnostics' uboot-efi/u-boot.bin
-          grep -aFq 'V89 WINDOWS SD selected' uboot-efi/u-boot.bin
-          grep -aFq 'Windows SD + research ACPI' uboot-efi/u-boot.bin
+          grep -aFq 'WIN-ISO: dispatch' uboot-efi/u-boot.bin
+          grep -aFq 'Windows with research ACPI' uboot-efi/u-boot.bin
           grep -aFq 'V89 EFI binary return status=' uboot-efi/u-boot.bin
           grep -q 'dby_acpi_publish' ci-v8/symbols.txt
-          cp uboot-efi/u-boot.bin ci-v8/DBY-W09-v89-COMPILE-ONLY-NOT-FLASHABLE.bin
+          cp uboot-efi/u-boot.bin ci-v8/DBY-W09-WIN-ISO-COMPILE-ONLY-NOT-FLASHABLE.bin
           sha256sum uboot-efi/u-boot.bin > ci-v8/efi.sha256
           printf '%s\n' 'Compile only. No Recovery image produced. No hardware tests. No proof of storage safety or Windows compatibility.' > ci-v8/STATUS.txt
       - name: Compile reference QEMU ARM64 U-Boot (not DBY hardware)
