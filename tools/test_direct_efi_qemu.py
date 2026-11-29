@@ -28,10 +28,11 @@ try:
     p.expect(r"UEFI Interactive Shell")
     p.expect(r"Shell>")
     # UEFI Simple Text Input expects CR for Enter, unlike a Unix line feed.
-    p.send("echo DBY_DIRECT_SHELL_OK\r")
+    marker = "DBY_DIRECT_SHELL_OK"
+    p.send(f"echo {marker}\r")
     # EDK2 emits ANSI cursor and color escapes around output.
     ansi = r"(?:\x1b\[[0-?]*[ -/]*[@-~])*"
-    p.expect(r"[\r\n]+" + ansi + r"DBY_V84_SHELL_OK" + ansi + r"[\r\n]+")
+    p.expect(r"[\r\n]+" + ansi + marker + ansi + r"[\r\n]+")
     p.expect(r"Shell>")
     print("\nPASS: same direct EFI helper loaded and started Shell from reference FAT disk.")
 finally:
