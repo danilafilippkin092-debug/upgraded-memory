@@ -2,7 +2,7 @@ name: DBY-W09 direct Windows EFI handoff (COMPILE ONLY)
 on:
   push:
     branches: [dby-w09-windows-direct-efi, dby-w09-direct-efi-validation]
-    paths: ['edk2-probe/**', '.github/workflows/dby-w09-v8-efi.yml', 'tools/stage_v83_diagnostics.py', 'tools/stage_v84_shell.py', 'tools/test_v84_qemu_shell.py', 'tools/stage_v85_windows.py', 'tools/build_v86_acpi.py', 'tools/stage_v87_acpi.py', 'tools/stage_v89_windows_debug.py', 'tools/build_v88_iort.py', 'tools/stage_windows_isolated.py', 'tools/test_windows_isolated.py', 'tools/stage_direct_efi.py', 'tools/test_direct_efi_qemu.py']
+    paths: ['edk2-probe/**', 'tools/direct_memory.py', 'profiles/dby-w09-vd-reserved.json', '.github/workflows/dby-w09-v8-efi.yml', 'tools/stage_v83_diagnostics.py', 'tools/stage_v84_shell.py', 'tools/test_v84_qemu_shell.py', 'tools/stage_v85_windows.py', 'tools/build_v86_acpi.py', 'tools/stage_v87_acpi.py', 'tools/stage_v89_windows_debug.py', 'tools/build_v88_iort.py', 'tools/stage_windows_isolated.py', 'tools/test_windows_isolated.py', 'tools/stage_direct_efi.py', 'tools/test_direct_efi_qemu.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -111,6 +111,17 @@ jobs:
           export SOURCE_DATE_EPOCH=1791417600 KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=offline
           make -C uboot-src O="$PWD/uboot-efi" CROSS_COMPILE=aarch64-linux-gnu- -j4 2>&1 | tee ci-v8/efi-build.log
           test -s uboot-efi/u-boot.bin
+          python3 - <<'PYMEM'
+          import json, subprocess
+          from tools.direct_memory import COMMAND_DB, PROFILE, page_ranges
+          for start, end in page_ranges(json.loads(PROFILE.read_text())):
+              node = 'command-db' if (start, end) == COMMAND_DB else f'reserved@{start:x}'
+              path = '/reserved-memory/' + node
+              get = ['fdtget', '-t', 'x', 'uboot-efi/u-boot.dtb', path]
+              cells = [int(c,16) for c in subprocess.check_output(get + ['reg'],text=True).split()]
+              assert cells == [start >> 32, start & 0xffffffff, (end-start) >> 32, (end-start) & 0xffffffff]
+              subprocess.run(get + ['no-map'], check=True)
+          PYMEM
           aarch64-linux-gnu-readelf -h uboot-efi/u-boot > ci-v8/elf-header.txt
           grep -q AArch64 ci-v8/elf-header.txt
           aarch64-linux-gnu-nm uboot-efi/u-boot > ci-v8/symbols.txt
@@ -152,6 +163,14 @@ jobs:
           mcopy -i "$fat" ci-v8/sd-probe/EFI/BOOT/BOOTAA64.EFI ::EFI/BOOT/BOOTAA64.EFI
           mcopy -i "$fat" ci-v8/Shell-AARCH64.efi ::Shell.efi
           /usr/bin/python3 -u tools/test_direct_efi_qemu.py 2>&1 | tee ci-v8/qemu-shell.log
+      - name: Repeat handoff with the ACPI tables supplied by QEMU virt
+        run: |
+          set -euo pipefail
+          qemu-src/scripts/config --file qemu-out/.config --enable ACPI --enable GENERATE_ACPI_TABLE
+          make -C qemu-src O="$PWD/qemu-out" CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          grep -qx CONFIG_QFW_ACPI=y qemu-out/.config
+          make -C qemu-src O="$PWD/qemu-out" CROSS_COMPILE=aarch64-linux-gnu- -j4 > ci-v8/qemu-acpi-build.log
+          /usr/bin/python3 -u tools/test_direct_efi_qemu.py --acpi 2>&1 | tee ci-v8/qemu-acpi-run.log
       - name: Publish removable-media probe after QEMU passes
         uses: actions/upload-artifact@v4
         with:

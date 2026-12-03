@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Test compiled ARM64 Shell on an emulated reference machine, never a device."""
+import argparse
 import sys
 import pexpect
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--acpi", action="store_true")
+acpi = parser.parse_args().acpi
 
 args = [
     "-machine", "virt", "-cpu", "cortex-a57", "-m", "1024",
@@ -19,6 +24,7 @@ def launch(path):
     p.expect(r"[0-9]+ bytes read")
     p.expect(r"=> ")
     p.sendline(f"directefi $loadaddr $filesize virtio 0:1 {path}")
+    p.expect_exact("DIRECT: platform ACPI" if acpi else "DIRECT: platform FDT")
     p.expect(r"DIRECT: LoadImage status=0 handle=")
     p.expect_exact("DIRECT: loaded image filesystem verified")
     p.expect_exact("DIRECT: before StartImage")
@@ -37,6 +43,7 @@ try:
     p.expect(r"=> ")
     launch("/EFI/BOOT/BOOTAA64.EFI")
     p.expect_exact("DBY SD probe entered")
+    p.expect_exact(f"ACPI 2+ pointer present=0x{int(acpi)}")
     p.expect(r"loaded image volume status=0x0[\r\n]")
     p.expect(r"SD fallback MZ status=0x0[\r\n]")
     returned()

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Call the same direct EFI launch helper on DBY and reference QEMU."""
 import sys
+from direct_memory import stage as stage_memory
 from pathlib import Path
 root=Path(sys.argv[1])
 qemu=len(sys.argv)==3 and sys.argv[2]=="qemu"
@@ -19,7 +20,35 @@ helper=r'''// SPDX-License-Identifier: GPL-2.0+
 #include <vsprintf.h>
 #ifdef DBY_DIRECT_BOARD
 #include <diagnostic.h>
+#include "dby-reserved.h"
 #define DIRECT_FLUSH() exp_diag_flush()
+
+static efi_status_t check_reserved_memory(void)
+{
+    struct efi_mem_desc *map;
+    efi_uintn_t bytes;
+    efi_status_t status = efi_get_memory_map_alloc(&bytes, &map);
+    if (status != EFI_SUCCESS)
+        return status;
+
+    for (size_t i = 0; i < bytes / sizeof(*map); i++) {
+        u64 start = map[i].physical_start;
+        u64 end = start + (map[i].num_pages << EFI_PAGE_SHIFT);
+        if (map[i].type == EFI_RESERVED_MEMORY_TYPE)
+            continue;
+        for (size_t j = 0; j < ARRAY_SIZE(dby_reserved); j++) {
+            if (start < dby_reserved[j].end && end > dby_reserved[j].start) {
+                printf("DIRECT: reserved RAM conflict at %llx type %u\n",
+                       (unsigned long long)max(start, dby_reserved[j].start), map[i].type);
+                status = EFI_DEVICE_ERROR;
+                goto done;
+            }
+        }
+    }
+done:
+    efi_free_pool(map);
+    return status;
+}
 #else
 #define DIRECT_FLUSH() do {} while (0)
 #endif
@@ -27,6 +56,7 @@ helper=r'''// SPDX-License-Identifier: GPL-2.0+
 efi_status_t dby_direct_efi(void *image, size_t size, const char *dev,
                            const char *devpart, const char *name)
 {
+    static const efi_guid_t acpi_guid = EFI_ACPI_TABLE_GUID;
     struct efi_device_path *dp=NULL, *file=NULL;
     struct efi_handler *handler=NULL;
     struct efi_loaded_image *loaded;
@@ -46,8 +76,7 @@ efi_status_t dby_direct_efi(void *image, size_t size, const char *dev,
     DIRECT_FLUSH();
     if (!disk) { status=EFI_NOT_FOUND; goto done; }
 
-    /* Preserve U-Boot's normal device-tree installation and reservations.
-     * The optional research ACPI experiment retains its previous behavior. */
+    /* Let U-Boot reserve memory before choosing the OS configuration table. */
     puts("DIRECT: before FDT setup\n");
     DIRECT_FLUSH();
     status=efi_install_fdt(EFI_FDT_USE_INTERNAL);
@@ -55,6 +84,19 @@ efi_status_t dby_direct_efi(void *image, size_t size, const char *dev,
     DIRECT_FLUSH();
     if (status!=EFI_SUCCESS) goto done;
 
+    if (efi_get_configuration_table(&acpi_guid)) {
+        if (efi_get_configuration_table(&efi_guid_fdt)) {
+            status = efi_install_configuration_table(&efi_guid_fdt, NULL);
+            if (status != EFI_SUCCESS) goto done;
+        }
+        puts("DIRECT: platform ACPI\n");
+    } else {
+        puts("DIRECT: platform FDT\n");
+    }
+#ifdef DBY_DIRECT_BOARD
+    status = check_reserved_memory();
+    if (status != EFI_SUCCESS) goto done;
+#endif
     puts("DIRECT: before LoadImage\n");
     DIRECT_FLUSH();
     status=EFI_CALL(efi_load_image(false, efi_root, file, image, size, &handle));
@@ -109,6 +151,7 @@ static int do_directefi(struct cmd_tbl *cmdtp, int flag, int argc, char *const a
 U_BOOT_CMD(directefi,6,0,do_directefi,"reference test of direct EFI API","addr size dev devpart path");
 '''
 else:
+    stage_memory(root)
     helper="#define DBY_DIRECT_BOARD 1\n"+helper
 (root/"cmd/dby-direct-efi.c").write_text(helper)
 with (root/"cmd/Makefile").open("a") as f:
