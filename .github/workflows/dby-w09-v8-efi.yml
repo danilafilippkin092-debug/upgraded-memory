@@ -2,7 +2,7 @@ name: DBY-W09 direct Windows EFI handoff (COMPILE ONLY)
 on:
   push:
     branches: [dby-w09-windows-direct-efi, dby-w09-direct-efi-validation]
-    paths: ['edk2-probe/**', 'tools/direct_memory.py', 'profiles/dby-w09-vd-reserved.json', '.github/workflows/dby-w09-v8-efi.yml', 'tools/stage_v83_diagnostics.py', 'tools/stage_v84_shell.py', 'tools/test_v84_qemu_shell.py', 'tools/stage_v85_windows.py', 'tools/build_v86_acpi.py', 'tools/stage_v87_acpi.py', 'tools/stage_v89_windows_debug.py', 'tools/build_v88_iort.py', 'tools/stage_windows_isolated.py', 'tools/test_windows_isolated.py', 'tools/stage_direct_efi.py', 'tools/test_direct_efi_qemu.py']
+    paths: ['edk2-probe/**', 'tools/direct_memory.py', 'tests/test_direct_tables.py', 'profiles/dby-w09-vd-reserved.json', '.github/workflows/dby-w09-v8-efi.yml', 'tools/stage_v83_diagnostics.py', 'tools/stage_v84_shell.py', 'tools/test_v84_qemu_shell.py', 'tools/stage_v85_windows.py', 'tools/build_v86_acpi.py', 'tools/stage_v87_acpi.py', 'tools/stage_v89_windows_debug.py', 'tools/build_v88_iort.py', 'tools/stage_windows_isolated.py', 'tools/test_windows_isolated.py', 'tools/stage_direct_efi.py', 'tools/test_direct_efi_qemu.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,6 +13,8 @@ jobs:
     steps:
       - name: Checkout this research branch
         uses: actions/checkout@v4
+      - name: Verify board source and table regressions
+        run: python3 -m unittest discover -s tests -v
       - name: Checkout pinned DBY-W09 U-Boot port
         uses: actions/checkout@v4
         with:

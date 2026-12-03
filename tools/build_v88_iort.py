@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import struct
+import subprocess
 from pathlib import Path
 
 # Only hardware topology extracted from the active owner FDT is retained.
@@ -53,10 +54,51 @@ def verify(t):
         pos+=n
     assert pos==len(t)
 
+def verify_kona_dtb(path):
+    """Compare the IORT's two SMMUs to the board's flattened vendor device tree."""
+    def read(node, prop, kind="x"):
+        return subprocess.check_output(["fdtget", "-t", kind, str(path), node, prop],
+                                       text=True).split()
+
+    def cells(node, prop):
+        return [int(v, 16) for v in read(node, prop)]
+
+    def require(match, context):
+        if not match:
+            raise ValueError(f"DTB disagrees with IORT: {context}")
+
+    def inherited_irq_parent(node):
+        while True:
+            props = subprocess.check_output(["fdtget", "-p", str(path), node], text=True).split()
+            if "interrupt-parent" in props:
+                return cells(node, "interrupt-parent")
+            if node == "/":
+                raise ValueError("No interrupt-parent for SMMU")
+            node = node.rsplit("/", 1)[0] or "/"
+
+    require(cells("/", "qcom,msm-id")[0] == 0x164, "Kona SoC ID")
+    require(cells("/soc", "#address-cells") == [1] and
+            cells("/soc", "#size-cells") == [1], "Kona vendor bus cells")
+    gic = "/soc/interrupt-controller@17a00000"
+    require("arm,gic-v3" in read(gic, "compatible", "s") and
+            cells(gic, "#interrupt-cells") == [3], gic)
+    for s in SMMUS:
+        node_path = f"/soc/{s['name']}@{s['base']:x}"
+        require("qcom,qsmmu-v500" in read(node_path, "compatible", "s"), node_path)
+        require(cells(node_path, "reg")[:2] == [s["base"], s["span"]], node_path + "/reg")
+        require(cells(node_path, "#global-interrupts") == [2], node_path + "/#global-interrupts")
+        require(inherited_irq_parent(node_path) == cells(gic, "phandle"), node_path + "/interrupt-parent")
+        expected = [v for gsiv in s["global_gsiv"] + s["context_gsiv"] for v in (0, gsiv - 32, 4)]
+        require(cells(node_path, "interrupts") == expected, node_path + "/interrupts")
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--out",type=Path,required=True)
+    p.add_argument("--verify-dtb", type=Path, help="Check SMMU MMIO, interrupt parent and all GSIVs against a Kona vendor FDT")
     args=p.parse_args()
+    evidence = verify_kona_dtb(args.verify_dtb) if args.verify_dtb else None
     args.out.mkdir(parents=True,exist_ok=True)
     t=table()
     verify(t)
@@ -76,6 +118,8 @@ def main():
                     "Verify UFS DMA/IOMMU routing; no inferred SID",
                     "No ACPI installation or hardware validation"],
         "iort_bytes":len(t),"iort_sha256":hashlib.sha256(t).hexdigest()}
+    if evidence:
+        report["verified_smmu_dtb_sha256"] = evidence
     (args.out/"IORT-topology.json").write_text(json.dumps(report,indent=2)+"\n")
     print("IORT structural validation passed:",len(t),"bytes; two SMMUv2 nodes")
 if __name__=="__main__":

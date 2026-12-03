@@ -1,5 +1,7 @@
 # Huawei MatePad 11 DBY-W09 — EDK2 / Snapdragon 865 (Kona)
 
+**Ветка DIRECT-EFI.** Для неё подготовлены [журнал испытаний Windows Boot Manager](docs/DIRECT_EFI_AUDIT_RU.md) и [тест microSD с инструкцией восстановления](docs/DIRECT_EFI_HARDWARE_RU.md). На QEMU ARM64 с ACPI предоставленные владельцем EFI и BCD открыли меню Windows Setup. Проверка на DBY-W09 ещё требуется. Ниже сохранено описание отдельного порта Aloha KonaPkg.
+
 **Аппаратная модель: DBY-W09, без S.** В системной cmdline встречается `devmodel=DBY-W09S`: это только строка прошивки.
 
 Этот репозиторий содержит исходники и средства тестирования EDK2 для изучения возможности портирования UEFI/Windows ARM64 на Huawei MatePad 11. **Готового UEFI, Windows ARM64 и прошиваемого Android boot.img здесь нет.**
