@@ -5,7 +5,7 @@ Not a Windows platform implementation. Never automatically publishes candidates.
 import struct
 import sys
 from pathlib import Path
-from build_v86_acpi import table, madt, gtdt, validate
+from build_v86_acpi import table, madt, gtdt, pptt, validate
 
 root, acpi = (Path(x).resolve() for x in sys.argv[1:3])
 dsdt = (acpi / "DSDT.aml").read_bytes()
@@ -18,13 +18,13 @@ struct.pack_into("<I",body,112-36,1<<20) # HW_REDUCED_ACPI
 struct.pack_into("<H",body,129-36,1) # PSCI SMC
 body[131-36] = 2
 f = table(b"FACP",6,body)
-x = table(b"XSDT",1,bytes(24))
+x = table(b"XSDT",1,bytes(32))
 r = bytearray(36)
 r[:8] = b"RSD PTR "
 r[9:15] = b"HUAWEI"
 r[15] = 2
 struct.pack_into("<I",r,20,36)
-parts = [("RSDP",r),("XSDT",x),("FADT",f),("MADT",m),("GTDT",g),("DSDT",dsdt)]
+parts = [("RSDP",r),("XSDT",x),("FADT",f),("MADT",m),("GTDT",g),("PPTT",pptt()),("DSDT",dsdt)]
 blob = bytearray()
 offset = {}
 for name,data in parts:
@@ -39,7 +39,7 @@ def relocate(base):
     b=bytearray(blob)
     o=offset
     struct.pack_into("<Q",b,o["FADT"]+140,base+o["DSDT"])
-    struct.pack_into("<3Q",b,o["XSDT"]+36,*(base+o[n] for n in ("FADT","MADT","GTDT")))
+    struct.pack_into("<4Q",b,o["XSDT"]+36,*(base+o[n] for n in ("FADT","MADT","GTDT","PPTT")))
     struct.pack_into("<Q",b,o["RSDP"]+24,base+o["XSDT"])
     for n in ("FADT","XSDT"):
         checksum(b,o[n],struct.unpack_from("<I",b,o[n]+4)[0],9)
@@ -49,7 +49,7 @@ def relocate(base):
     for name,data in parts[1:]:
         assert sum(b[o[name]:o[name]+len(data)])%256==0
     assert struct.unpack_from("<Q",b,o["FADT"]+140)[0]-base==o["DSDT"]
-    assert tuple(v-base for v in struct.unpack_from("<3Q",b,o["XSDT"]+36))==tuple(o[n] for n in ("FADT","MADT","GTDT"))
+    assert tuple(v-base for v in struct.unpack_from("<4Q",b,o["XSDT"]+36))==tuple(o[n] for n in ("FADT","MADT","GTDT","PPTT"))
     return b
 for base in (0x80000000,0x180000000):
     b=relocate(base)
@@ -104,9 +104,10 @@ int dby_acpi_research(void)
     put64(p + DBY_XSDT + 36, addr + DBY_FADT);
     put64(p + DBY_XSDT + 44, addr + DBY_MADT);
     put64(p + DBY_XSDT + 52, addr + DBY_GTDT);
+    put64(p + DBY_XSDT + 60, addr + DBY_PPTT);
     put64(p + DBY_RSDP + 24, addr + DBY_XSDT);
     sumfix(p + DBY_FADT, 276, 9);
-    sumfix(p + DBY_XSDT, 60, 9);
+    sumfix(p + DBY_XSDT, 68, 9);
     sumfix(p + DBY_RSDP, 20, 8);
     sumfix(p + DBY_RSDP, 36, 32);
     ret = efi_install_configuration_table(&guid, p + DBY_RSDP);

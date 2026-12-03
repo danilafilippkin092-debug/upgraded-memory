@@ -60,18 +60,20 @@ efi_status_t dby_direct_efi(void *image, size_t size, const char *dev,
     status=EFI_CALL(efi_load_image(false, efi_root, file, image, size, &handle));
     printf("DIRECT: LoadImage status=%lx handle=%p\n", (ulong)status, handle);
     DIRECT_FLUSH();
-    if (status!=EFI_SUCCESS || !handle) goto done;
+    if (status!=EFI_SUCCESS) goto unload;
+    if (!handle) { status=EFI_LOAD_ERROR; goto done; }
     status=efi_search_protocol(handle,&efi_guid_loaded_image,&handler);
-    if (status!=EFI_SUCCESS || !handler) goto done;
+    if (status!=EFI_SUCCESS) goto unload;
+    if (!handler) { status=EFI_PROTOCOL_ERROR; goto unload; }
     loaded=handler->protocol_interface;
     if (!loaded || loaded->device_handle!=disk) {
         puts("DIRECT: loaded image has wrong device handle\n");
-        status=EFI_DEVICE_ERROR; goto done;
+        status=EFI_DEVICE_ERROR; goto unload;
     }
     puts("DIRECT: loaded image filesystem verified\n");
     DIRECT_FLUSH();
     status=efi_env_set_load_options(handle,"bootargs",&options);
-    if (status!=EFI_SUCCESS) goto done;
+    if (status!=EFI_SUCCESS) goto unload;
 
     /* Use the upstream execution wrapper for CPU mode, watchdog, StartImage
      * and cleanup; trace the actual StartImage inside that wrapper. */
@@ -80,6 +82,11 @@ efi_status_t dby_direct_efi(void *image, size_t size, const char *dev,
     status=do_bootefi_exec(handle,options);
     printf("DIRECT: execution returned status=%lx\n",(ulong)status);
     DIRECT_FLUSH();
+    goto done;
+unload:
+    /* LoadImage may also return a handle with EFI_SECURITY_VIOLATION. */
+    if (handle)
+        EFI_CALL(efi_unload_image(handle));
 done:
     if (file) efi_free_pool(file);
     if (dp) efi_free_pool(dp);
@@ -128,7 +135,7 @@ if not qemu:
     status = dby_direct_efi(image, (size_t)size, "mmc", devpart, DBY_WIN_PATH);
     printf("DIRECT: SD API result=%lx\n", (ulong)status);
     exp_diag_flush();
-    ret = status == EFI_SUCCESS ? 0 : -EIO;'''+s[end:]
+    return status == EFI_SUCCESS ? 0 : -EIO;'''+s[end+len('\n    return ret ? ret : -EIO;'):]
     s=s.replace("int dby_acpi_publish(void);","int dby_acpi_publish(void);\nefi_status_t dby_direct_efi(void *image, size_t size, const char *dev,\n                           const char *devpart, const char *name);")
     s=s.replace("    void *known = NULL;\n    size_t known_size = 0;\n","").replace("char devpart[32], command[64];","char devpart[32];")
     p.write_text(s)

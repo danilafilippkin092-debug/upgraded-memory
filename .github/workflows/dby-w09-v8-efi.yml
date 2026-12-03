@@ -1,8 +1,8 @@
 name: DBY-W09 direct Windows EFI handoff (COMPILE ONLY)
 on:
   push:
-    branches: [dby-w09-windows-direct-efi]
-    paths: ['.github/workflows/dby-w09-v8-efi.yml', 'tools/stage_v83_diagnostics.py', 'tools/stage_v84_shell.py', 'tools/test_v84_qemu_shell.py', 'tools/stage_v85_windows.py', 'tools/build_v86_acpi.py', 'tools/stage_v87_acpi.py', 'tools/stage_v89_windows_debug.py', 'tools/build_v88_iort.py', 'tools/stage_windows_isolated.py', 'tools/test_windows_isolated.py', 'tools/stage_direct_efi.py', 'tools/test_direct_efi_qemu.py']
+    branches: [dby-w09-windows-direct-efi, dby-w09-direct-efi-validation]
+    paths: ['edk2-probe/**', '.github/workflows/dby-w09-v8-efi.yml', 'tools/stage_v83_diagnostics.py', 'tools/stage_v84_shell.py', 'tools/test_v84_qemu_shell.py', 'tools/stage_v85_windows.py', 'tools/build_v86_acpi.py', 'tools/stage_v87_acpi.py', 'tools/stage_v89_windows_debug.py', 'tools/build_v88_iort.py', 'tools/stage_windows_isolated.py', 'tools/test_windows_isolated.py', 'tools/stage_direct_efi.py', 'tools/test_direct_efi_qemu.py']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bison flex libssl-dev libgnutls28-dev swig python3-dev python3-setuptools python3-pyelftools device-tree-compiler build-essential bc uuid-dev nasm acpica-tools python3-venv qemu-system-arm mtools dosfstools python3-pexpect
+          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu bison flex libssl-dev libgnutls28-dev swig python3-dev python3-setuptools python3-pyelftools device-tree-compiler build-essential bc uuid-dev nasm acpica-tools python3-venv qemu-system-arm fdisk mtools dosfstools python3-pexpect
       - name: Checkout pinned EDK2
         uses: actions/checkout@v4
         with:
@@ -42,6 +42,12 @@ jobs:
           make -C BaseTools -j4 2>&1 | tee ../ci-v8/edk2-basetools.log
           source edksetup.sh BaseTools
           build -a AARCH64 -t GCC5 -b RELEASE -p ShellPkg/ShellPkg.dsc -n 4 2>&1 | tee ../ci-v8/shell-build.log
+          cp -a ../edk2-probe/DBY_W09_ProbePkg .
+          build -a AARCH64 -t GCC5 -b RELEASE -p DBY_W09_ProbePkg/DBY_W09_ProbePkg.dsc -n 4
+          mkdir -p ../ci-v8/sd-probe/EFI/BOOT
+          cp Build/DBY_W09_Probe/RELEASE_GCC5/AARCH64/DBY_W09_Probe.efi ../ci-v8/sd-probe/EFI/BOOT/BOOTAA64.EFI
+          python3 ../tools/verify_efi.py ../ci-v8/sd-probe/EFI/BOOT/BOOTAA64.EFI
+          (cd ../ci-v8/sd-probe && sha256sum EFI/BOOT/BOOTAA64.EFI > SHA256SUMS)
           # ShellPkg builds two variants; select the full ACPI-view-enabled one explicitly.
           SHELL_EFI=Build/Shell/RELEASE_GCC5/AARCH64/Shell_EA4BB293-2D7F-4456-A681-1F22F42CD0BC.efi
           test -s "$SHELL_EFI"
@@ -80,7 +86,7 @@ jobs:
           python3 tools/build_v86_acpi.py --out ci-v8/acpi
           (cd ci-v8/acpi && iasl -tc DSDT.dsl)
           python3 tools/stage_v87_acpi.py uboot-src ci-v8/acpi | tee -a ci-v8/stage.log
-          (cd ci-v8/acpi && iasl -d FADT-80000000.aml && iasl -d XSDT-80000000.aml)
+          (cd ci-v8/acpi && iasl -d PPTT.aml && iasl -d FADT-80000000.aml && iasl -d XSDT-80000000.aml)
           python3 tools/stage_v89_windows_debug.py uboot-src | tee -a ci-v8/stage.log
           python3 tools/build_v88_iort.py --out ci-v8/iort-offline
           (cd ci-v8/iort-offline && iasl -d IORT-research.aml)
@@ -138,10 +144,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          truncate -s 64M shell-test.img
-          mkfs.vfat -F 32 shell-test.img
-          mcopy -i shell-test.img ci-v8/Shell-AARCH64.efi ::Shell.efi
+          truncate -s 65M shell-test.img
+          printf 'label: gpt\nstart=2048,size=131072,type=U\n' | sfdisk shell-test.img
+          mkfs.vfat --offset=2048 -F 32 shell-test.img 65536
+          fat=shell-test.img@@1048576
+          mmd -i "$fat" ::EFI ::EFI/BOOT
+          mcopy -i "$fat" ci-v8/sd-probe/EFI/BOOT/BOOTAA64.EFI ::EFI/BOOT/BOOTAA64.EFI
+          mcopy -i "$fat" ci-v8/Shell-AARCH64.efi ::Shell.efi
           /usr/bin/python3 -u tools/test_direct_efi_qemu.py 2>&1 | tee ci-v8/qemu-shell.log
+      - name: Publish removable-media probe after QEMU passes
+        uses: actions/upload-artifact@v4
+        with:
+          name: DBY-W09-microSD-probe
+          path: ci-v8/sd-probe/
+          if-no-files-found: error
       - name: Retain diagnostics only
         if: always()
         uses: actions/upload-artifact@v4

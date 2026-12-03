@@ -45,6 +45,24 @@ def madt():
     body += struct.pack("<BBHQI", 14, 16, 0, GICR, GICR_SIZE)
     return table(b"APIC", 4, body)
 
+def pptt():
+    # /cpus/cpu-map in all three Kona base FDTs of the archived stock boot.
+    # ACPI 6.2 PPTT rev 1 processor nodes; no inferred cache descriptors.
+    nodes = bytearray()
+
+    def processor(flags, parent=0, uid=0):
+        offset = 36 + len(nodes)
+        nodes.extend(struct.pack("<BBHIIII", 0, 20, 0, flags, parent, uid, 0))
+        return offset
+
+    package = processor(1)
+    for uids in ((0, 1, 2, 3), (4, 5, 6), (7,)):
+        cluster = processor(0, package)
+        for uid in uids:
+            processor(2, cluster, uid)
+    return table(b"PPTT", 1, nodes)
+
+
 def gtdt():
     timer = [value for gsiv in TIMER_GSIV for value in (gsiv, TIMER_FLAGS)]
     # No memory-mapped timer frames asserted. Always-on not asserted.
@@ -89,7 +107,7 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     m, g = madt(), gtdt()
     validate(m, g)
-    files = {"APIC.aml": m, "GTDT.aml": g, "DSDT.dsl": dsdt().encode()}
+    files = {"APIC.aml": m, "GTDT.aml": g, "PPTT.aml": pptt(), "DSDT.dsl": dsdt().encode()}
     for name, data in files.items():
         (args.out / name).write_bytes(data)
     report = {
