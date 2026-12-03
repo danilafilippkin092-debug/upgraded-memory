@@ -144,7 +144,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          truncate -s 65M shell-test.img
+          truncate -s 66M shell-test.img
           printf 'label: gpt\nstart=2048,size=131072,type=U\n' | sfdisk shell-test.img
           mkfs.vfat --offset=2048 -F 32 shell-test.img 65536
           fat=shell-test.img@@1048576
